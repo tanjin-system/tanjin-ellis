@@ -2228,11 +2228,20 @@ async function bulkDeleteRouteVersions(ids) {
 // 純月結用）視為該月1日。已被任何勞報單（月結或區間）涵蓋的日期不能再新增調整項。
 async function createAdjustment(input) {
   const date = input.date || null;
-  const month = date ? date.slice(0, 7) : input.month;
+  // 預支是薪資提前請領：當月的錢要等次月15號才撥，所以填了日期時不能直接拿日期自己
+  // 的月份當歸屬月份（15號以前預支的，其實是在預支「上個月」還沒撥下來的錢）——
+  // 其他調整類型（加項/減項/代墊款/掛帳）維持原規則，日期自己的月份就是歸屬月份。
+  const month = date ? (input.type === 'advance' ? monthByPayoutCutoff(date) : date.slice(0, 7)) : input.month;
   // 代墊款（發票）要跟著區間勞報單依日期拆分，一定要有日期；其他調整項日期選填（沒填視為該月1日）。
   if (input.type === 'reimbursement' && !date) throw new Error('代墊款請填「調整項日期」（用發票日期），區間勞報單才會依日期歸入正確的期間。');
   const covered = findCoveringStatement(input.driverId, date || (month + '-01'));
   if (covered) throw new Error(`${date || month} 已經被勞報單（${statementLabel(covered)}）涵蓋並凍結，無法再新增調整項。如需調整請先收回那份勞報單。`);
+  // 預支因為15號切分的關係，歸屬月份（month）可能跟填的日期（date）不同月，上面那個
+  // 檢查只看日期本身有沒有被鎖，涵蓋不到「歸屬月份整個月已經被鎖」這種情況，要另外補查。
+  if (input.type === 'advance' && date && month !== date.slice(0, 7)) {
+    const monthCovered = findOverlappingStatement(input.driverId, month + '-01', monthEndStr(month));
+    if (monthCovered) throw new Error(`這筆預支照15號撥款規則算要歸進 ${month}，但那個月已經被勞報單（${statementLabel(monthCovered)}）鎖定，無法再新增。如需調整請先收回那份勞報單。`);
+  }
   const supabase = getSupabase();
   const { data, error } = await supabase.from('adjustments').insert({
     driver_id: input.driverId, adjustment_month: `${month}-01`, adjustment_date: date,
@@ -3385,22 +3394,26 @@ async function batchConfirmSettlements(monthStr, driverIds, monthAssignments) {
   }
   return { succeeded, failed };
 }
+// 夥伴報酬固定次月15號撥款（例如11月報酬12/15撥）：給定任一天，算出「這天如果拿去
+// 預支，應該算在哪個月的帳上」——當月的錢要等到次月15號才撥，所以15號（含）以前，
+// 上個月的錢都還沒撥，都算上個月；16號起上個月已經撥完，才換成當月。
+// settleReminderMonth()／defaultSettleMonth()／createAdjustment() 的預支歸屬都共用這支，
+// 只是餵進去的日期不同（前兩支固定餵今天，createAdjustment 餵調整項自己的日期）。
+function monthByPayoutCutoff(dateStr) {
+  const [y, m] = dateStr.slice(0, 7).split('-').map(Number);
+  const prevMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+  return Number(dateStr.slice(8, 10)) <= 15 ? prevMonth : dateStr.slice(0, 7);
+}
 // 提示只在每月 1～15 號顯示，且只看上個月；16 號起不論有沒有月結都不顯示。
 function settleReminderMonth() {
   const today = todayStr();
   if (Number(today.slice(8, 10)) > 15) return null;
-  const [y, m] = today.slice(0, 7).split('-').map(Number);
-  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+  return monthByPayoutCutoff(today);
 }
-// 報酬結算頁「結算月份」預設值：夥伴報酬固定次月15號撥款（例如11月報酬12/15撥），
-// 所以15號以前，上個月的錢都還沒撥，主控這時候要處理（補登預支、核對月結）的
-// 多半是上個月；16號起上個月已經撥完，才換成當月。跟 settleReminderMonth() 用
-// 同一套15號切分，差別是這支一定會回傳月份（不會是 null），給下拉選單當預設值用。
+// 報酬結算頁「結算月份」預設值：跟 settleReminderMonth() 用同一套15號切分，差別是
+// 這支一定會回傳月份（不會是 null），給下拉選單當預設值用。
 function defaultSettleMonth() {
-  const today = todayStr();
-  const [y, m] = today.slice(0, 7).split('-').map(Number);
-  const prevMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
-  return Number(today.slice(8, 10)) <= 15 ? prevMonth : today.slice(0, 7);
+  return monthByPayoutCutoff(todayStr());
 }
 
 // ---------------- 夥伴「已投保職業工會」證明圖檔（僅主控可上傳／查看） ----------------
