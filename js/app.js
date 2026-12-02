@@ -5699,7 +5699,7 @@ let payrollTripsExpanded = false; // 該夥伴配送明細（日期/路線/車�
 // 一件事，使用者反饋操作太複雜）。調整項、報酬明細、可領淨額、月結與區間勞報單、簽名、下載，
 // 全部在同一頁依流程順序呈現；選了夥伴才會看到編輯／開單區塊，選「全部夥伴」只看收件匣與提醒。
 function renderPayrollPage(c){
-  const month = state._payrollMonth || todayStr().slice(0,7);
+  const month = state._payrollMonth || defaultSettleMonth();
   const driverOpts = state.data.drivers.filter(d=>d.status==='active').map(d=>`<option value="${d.id}">${d.name}</option>`).join('');
   let scope = state._payDriverId || '';
   if(scope && !state.data.drivers.some(d=>d.id===scope)) scope = '';

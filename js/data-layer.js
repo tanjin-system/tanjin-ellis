@@ -3392,6 +3392,16 @@ function settleReminderMonth() {
   const [y, m] = today.slice(0, 7).split('-').map(Number);
   return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
 }
+// 報酬結算頁「結算月份」預設值：夥伴報酬固定次月15號撥款（例如11月報酬12/15撥），
+// 所以15號以前，上個月的錢都還沒撥，主控這時候要處理（補登預支、核對月結）的
+// 多半是上個月；16號起上個月已經撥完，才換成當月。跟 settleReminderMonth() 用
+// 同一套15號切分，差別是這支一定會回傳月份（不會是 null），給下拉選單當預設值用。
+function defaultSettleMonth() {
+  const today = todayStr();
+  const [y, m] = today.slice(0, 7).split('-').map(Number);
+  const prevMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+  return Number(today.slice(8, 10)) <= 15 ? prevMonth : today.slice(0, 7);
+}
 
 // ---------------- 夥伴「已投保職業工會」證明圖檔（僅主控可上傳／查看） ----------------
 
