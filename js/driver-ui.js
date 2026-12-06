@@ -1539,9 +1539,15 @@ function openSignatureModal(record){
     else if(!flip){ stage.style.left = W+'px'; stage.style.top = '0px'; stage.style.transform = 'rotate(90deg)'; }
     else { stage.style.left = '0px'; stage.style.top = H+'px'; stage.style.transform = 'rotate(-90deg)'; }
     flipBtn.style.display = rotated ? '' : 'none';
-    // 暫時除錯用：把實際算出來的尺寸印在畫面上，方便遠端排查真機問題（確認沒問題後會拿掉）。
-    const dbg = `[dbg vv=${window.visualViewport?Math.round(window.visualViewport.width)+'x'+Math.round(window.visualViewport.height):'無'} inner=${window.innerWidth}x${window.innerHeight} stage=${lw}x${lh}]`;
-    hint.textContent = (rotated ? '請把手機橫過來握著簽名（字是倒的就按「翻轉方向」）' : '') + ' ' + dbg;
+    // 暫時除錯用：把實際算出來的尺寸、以及瀏覽器實際畫出來的位置都印在畫面上，方便遠端排查真機
+    // 問題（確認沒問題後會拿掉）。rAF 延一格是為了確保 transform 真的套用、量到的是畫面實際位置。
+    requestAnimationFrame(()=>{
+      const sr = stage.getBoundingClientRect();
+      const confirmBtn = document.getElementById('sigConfirm');
+      const cr = confirmBtn ? confirmBtn.getBoundingClientRect() : null;
+      const dbg = `[dbg vv=${window.visualViewport?Math.round(window.visualViewport.width)+'x'+Math.round(window.visualViewport.height):'無'} inner=${window.innerWidth}x${window.innerHeight} stage=${lw}x${lh} stageRect=${Math.round(sr.left)},${Math.round(sr.top)},${Math.round(sr.width)},${Math.round(sr.height)} btnRect=${cr?Math.round(cr.left)+','+Math.round(cr.top)+','+Math.round(cr.width)+','+Math.round(cr.height):'找不到'}]`;
+      hint.textContent = (rotated ? '請把手機橫過來握著簽名（字是倒的就按「翻轉方向」）' : '') + ' ' + dbg;
+    });
     const prev = (canvas.width && hasSignature) ? canvas.toDataURL('image/png') : null;
     canvas.width = lw*DPR; canvas.height = lh*DPR;
     ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#1B2129';
