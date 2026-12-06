@@ -1515,8 +1515,23 @@ function openSignatureModal(record){
   if(!isIOS){
     try{ const r = document.documentElement.requestFullscreen && document.documentElement.requestFullscreen(); if(r && r.then) r.then(()=>{ try{ screen.orientation.lock('landscape').catch(()=>{}); }catch(e){} }).catch(()=>{}); }catch(e){}
   }
+  // 手機瀏覽器（不管 iOS Safari 或 Android Chrome/三星瀏覽器）的網址列／工具列會動態收合，
+  // window.innerWidth/innerHeight 常常跟使用者實際看得到、摸得到的範圍對不起來（差幾十像素），
+  // 導致滿版橫式版面算出來的按鈕列被擠到可視範圍外、筆跡座標也跟著算錯而亂跑。
+  // visualViewport 是瀏覽器專門回報「實際可見範圍」的 API，工具列一收合就會即時更新，比較準。
+  function viewportSize(){
+    const vv = window.visualViewport;
+    return vv ? { W: vv.width, H: vv.height } : { W: window.innerWidth, H: window.innerHeight };
+  }
+  let curW = 0, curH = 0, layoutPending = false;
   function layout(){
-    const W = window.innerWidth, H = window.innerHeight;
+    const { W, H } = viewportSize();
+    // 簽名簽到一半時不要中途重算版面：不然畫布會被清掉重畫、座標系統也會跟著換，筆跡就會跳動／消失。
+    // 等這一筆簽完（pointerup）再補跑一次，確保期間真的有尺寸變動時還是會修正。
+    if(drawing){ layoutPending = true; return; }
+    layoutPending = false;
+    if(W===curW && H===curH && canvas.width) return; // 尺寸沒變就不用重畫，避免工具列收合觸發的雜訊事件把畫布清空
+    curW = W; curH = H;
     const rotated = H > W;
     const lw = rotated ? H : W, lh = rotated ? W : H; // 簽名板自己的（橫向）寬高
     stage.style.width = lw+'px'; stage.style.height = lh+'px';
@@ -1530,9 +1545,10 @@ function openSignatureModal(record){
     ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#1B2129';
     if(prev){ const img = new Image(); img.onload = ()=> ctx.drawImage(img,0,0,canvas.width,canvas.height); img.src = prev; }
   }
-  // 螢幕座標 → 簽名板（橫向）座標
+  // 螢幕座標 → 簽名板（橫向）座標。用 layout() 當下記下來的 curW/curH（而不是每次都重讀），
+  // 這樣同一筆簽名畫到一半，就算瀏覽器工具列剛好收合、尺寸變動，座標換算也不會跟著中途改變。
   function pos(e){
-    const W = window.innerWidth, H = window.innerHeight;
+    const W = curW || viewportSize().W, H = curH || viewportSize().H;
     let lx, ly;
     if(H <= W){ lx = e.clientX; ly = e.clientY; }
     else if(!flip){ lx = e.clientY; ly = W - e.clientX; }
@@ -1542,12 +1558,14 @@ function openSignatureModal(record){
   layout();
   window.addEventListener('resize', layout);
   window.addEventListener('orientationchange', layout);
+  if(window.visualViewport) window.visualViewport.addEventListener('resize', layout);
   canvas.addEventListener('pointerdown', e=>{ drawing=true; hasSignature=true; const p=pos(e); ctx.beginPath(); ctx.moveTo(p.x,p.y); ctx.lineTo(p.x+0.01,p.y); ctx.stroke(); });
   canvas.addEventListener('pointermove', e=>{ if(!drawing) return; const p=pos(e); ctx.lineTo(p.x,p.y); ctx.stroke(); });
   window.addEventListener('pointerup', onUp);
-  function onUp(){ drawing=false; }
+  function onUp(){ drawing=false; if(layoutPending) layout(); }
   function close(){
     window.removeEventListener('resize', layout); window.removeEventListener('orientationchange', layout); window.removeEventListener('pointerup', onUp);
+    if(window.visualViewport) window.visualViewport.removeEventListener('resize', layout);
     document.body.style.overflow = prevOverflow;
     try{ if(document.fullscreenElement) document.exitFullscreen(); screen.orientation.unlock(); }catch(e){}
     host.innerHTML = '';
