@@ -1479,23 +1479,30 @@ function buildSignatureForSlip(canvas){
 // 滿版橫式簽名視窗：點「已確認報酬並簽名」才開，蓋滿整個螢幕、鎖住背景捲動。
 // 手機如果是直的，簽名板會旋轉 90 度（請把手機橫過來握著簽；握反了按「翻轉」），手機本身已經是橫向就直接用；
 // 筆跡座標一律換算回橫向畫布，所以存出來的簽名一定是正的橫式。簽完先預覽貼在勞報單簽章欄的樣子，再按「確認送出」。
+// 2026-12-06：原本是用 CSS transform:rotate(90deg) 硬把直式畫面「裝成」橫式，不用使用者真的轉手機；
+// 但實測發現這招在真機 Safari（iPhone 動態島機型）上，旋轉後的座標系統會跟模擬器/桌機瀏覽器算出不同
+// 結果，確認鈕被排到可視範圍外（量到的 getBoundingClientRect 直接超出螢幕寬高），簽名筆跡也因此歪斜。
+// 改成不再用任何旋轉技巧：真的偵測手機是不是橫向（innerWidth > innerHeight），不是就先顯示「請轉橫」
+// 提示畫面擋著，轉成橫向了才顯示簽名板——這樣畫布跟按鈕都是最單純的滿版版面，筆跡座標也不用換算。
 function openSignatureModal(record){
   const host = document.getElementById('sigModalHost');
-  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
   let flip = false, drawing = false, hasSignature = false;
   const prevOverflow = document.body.style.overflow;
   document.body.style.overflow = 'hidden';
   host.innerHTML = `
     <div class="sig-full" id="sigFull">
-      <div id="sigDebugBox" style="position:fixed; top:0; left:0; right:0; background:#FFEB3B; color:#000; font-size:9px; line-height:1.35; padding:3px 5px; z-index:9999; white-space:pre-wrap; font-family:monospace; pointer-events:none;"></div>
+      <div id="sigRotatePrompt" class="sig-rotate-prompt">
+        <div class="sig-rotate-icon">📱</div>
+        <div>請把手機轉成橫向才能簽名</div>
+        <button class="btn ghost" id="sigPromptCancel" style="margin-top:18px;">取消</button>
+      </div>
       <div id="sigStage">
         <canvas id="sigPad"></canvas>
         <div class="sig-watermark">請簽名</div>
-        <div id="sigHint" class="sig-hint"></div>
         <div class="sig-bar">
           <div class="sig-side">
             <button class="sig-clear-link" id="sigClear">清除重簽</button>
-            <button class="sig-clear-link" id="sigFlip" style="display:none;">翻轉方向</button>
+            <button class="sig-clear-link" id="sigFlip">翻轉180°</button>
           </div>
           <div class="sig-side">
             <button class="sig-icon-btn cancel" id="sigCancel" title="取消">❌</button>
@@ -1505,75 +1512,35 @@ function openSignatureModal(record){
       </div>
     </div>`;
   const full = document.getElementById('sigFull');
-  const debugBox = document.getElementById('sigDebugBox');
+  const rotatePrompt = document.getElementById('sigRotatePrompt');
   const stage = document.getElementById('sigStage');
   const canvas = document.getElementById('sigPad');
   const ctx = canvas.getContext('2d');
-  const hint = document.getElementById('sigHint');
   const flipBtn = document.getElementById('sigFlip');
   const DPR = 2;
   full.addEventListener('touchmove', e=>e.preventDefault(), { passive:false });
-  // Android 可以真的全螢幕＋鎖橫向（iPhone 不支援，靠旋轉簽名板）；失敗就算了，不影響簽名。
-  if(!isIOS){
-    try{ const r = document.documentElement.requestFullscreen && document.documentElement.requestFullscreen(); if(r && r.then) r.then(()=>{ try{ screen.orientation.lock('landscape').catch(()=>{}); }catch(e){} }).catch(()=>{}); }catch(e){}
-  }
-  // 手機瀏覽器（不管 iOS Safari 或 Android Chrome/三星瀏覽器）的網址列／工具列會動態收合，
-  // window.innerWidth/innerHeight 常常跟使用者實際看得到、摸得到的範圍對不起來（差幾十像素），
-  // 導致滿版橫式版面算出來的按鈕列被擠到可視範圍外、筆跡座標也跟著算錯而亂跑。
-  // visualViewport 是瀏覽器專門回報「實際可見範圍」的 API，工具列一收合就會即時更新，比較準。
-  function viewportSize(){
-    const vv = window.visualViewport;
-    return vv ? { W: vv.width, H: vv.height } : { W: window.innerWidth, H: window.innerHeight };
-  }
-  let curW = 0, curH = 0, layoutPending = false;
+  // Android 可以真的全螢幕＋嘗試鎖橫向（鎖成功的話不用使用者動手轉，直接就是橫向了）；
+  // iPhone 不支援鎖定，失敗也沒關係，反正下面會偵測實際方向、沒轉橫就先擋著提示畫面。
+  try{ const r = document.documentElement.requestFullscreen && document.documentElement.requestFullscreen(); if(r && r.then) r.then(()=>{ try{ screen.orientation.lock('landscape').catch(()=>{}); }catch(e){} }).catch(()=>{}); }catch(e){}
+  function isLandscape(){ return window.innerWidth > window.innerHeight; }
   function layout(){
-    const { W, H } = viewportSize();
-    // 簽名簽到一半時不要中途重算版面：不然畫布會被清掉重畫、座標系統也會跟著換，筆跡就會跳動／消失。
-    // 等這一筆簽完（pointerup）再補跑一次，確保期間真的有尺寸變動時還是會修正。
-    if(drawing){ layoutPending = true; return; }
-    layoutPending = false;
-    if(W===curW && H===curH && canvas.width) return; // 尺寸沒變就不用重畫，避免工具列收合觸發的雜訊事件把畫布清空
-    curW = W; curH = H;
-    const rotated = H > W;
-    const lw = rotated ? H : W, lh = rotated ? W : H; // 簽名板自己的（橫向）寬高
-    stage.style.width = lw+'px'; stage.style.height = lh+'px';
-    if(!rotated){ stage.style.left = '0px'; stage.style.top = '0px'; stage.style.transform = 'none'; }
-    else if(!flip){ stage.style.left = W+'px'; stage.style.top = '0px'; stage.style.transform = 'rotate(90deg)'; }
-    else { stage.style.left = '0px'; stage.style.top = H+'px'; stage.style.transform = 'rotate(-90deg)'; }
-    flipBtn.style.display = rotated ? '' : 'none';
-    hint.textContent = rotated ? '請把手機橫過來握著簽名（字是倒的就按「翻轉方向」）' : '';
-    // 暫時除錯用：獨立一塊不會被旋轉、固定貼在螢幕最上方的黃底字，印出瀏覽器實際畫出來的位置，
-    // 方便遠端排查真機問題（確認沒問題後會拿掉）。rAF 延一格確保 transform 真的套用、量到的是實際位置。
-    requestAnimationFrame(()=>{
-      const fmt = r => r ? `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}` : '找不到';
-      const sr = stage.getBoundingClientRect();
-      const barEl = full.querySelector('.sig-bar');
-      const br = barEl ? barEl.getBoundingClientRect() : null;
-      const confirmBtn = document.getElementById('sigConfirm');
-      const cr = confirmBtn ? confirmBtn.getBoundingClientRect() : null;
-      const cancelBtn = document.getElementById('sigCancel');
-      const xr = cancelBtn ? cancelBtn.getBoundingClientRect() : null;
-      debugBox.textContent =
-        `vv=${window.visualViewport?Math.round(window.visualViewport.width)+'x'+Math.round(window.visualViewport.height):'無'} inner=${window.innerWidth}x${window.innerHeight} DPR=${window.devicePixelRatio} rotated=${rotated} flip=${flip}\n` +
-        `stageCSS left=${stage.style.left} top=${stage.style.top} w=${lw} h=${lh} tf=${stage.style.transform}\n` +
-        `stageRect=${fmt(sr)}\n` +
-        `barRect=${fmt(br)}\n` +
-        `confirmRect=${fmt(cr)}\n` +
-        `cancelRect=${fmt(xr)}`;
-    });
+    const landscape = isLandscape();
+    rotatePrompt.style.display = landscape ? 'none' : 'flex';
+    stage.style.display = landscape ? 'block' : 'none';
+    if(!landscape) return;
+    const W = window.innerWidth, H = window.innerHeight;
+    if(canvas.width === W*DPR && canvas.height === H*DPR) return; // 尺寸沒變就不用重畫（避免工具列收合觸發的雜訊事件把畫布清空）
     const prev = (canvas.width && hasSignature) ? canvas.toDataURL('image/png') : null;
-    canvas.width = lw*DPR; canvas.height = lh*DPR;
+    canvas.width = W*DPR; canvas.height = H*DPR;
     ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#1B2129';
     if(prev){ const img = new Image(); img.onload = ()=> ctx.drawImage(img,0,0,canvas.width,canvas.height); img.src = prev; }
   }
-  // 螢幕座標 → 簽名板（橫向）座標。用 layout() 當下記下來的 curW/curH（而不是每次都重讀），
-  // 這樣同一筆簽名畫到一半，就算瀏覽器工具列剛好收合、尺寸變動，座標換算也不會跟著中途改變。
+  // 螢幕座標 → 畫布座標。手機已經是真的橫向了，不用再做旋轉換算；只有「翻轉180°」（手機拿反了）
+  // 這種單純情況需要座標取反，而且畫面跟座標都還是同一個滿版矩形，不會有算錯方向的問題。
   function pos(e){
-    const W = curW || viewportSize().W, H = curH || viewportSize().H;
-    let lx, ly;
-    if(H <= W){ lx = e.clientX; ly = e.clientY; }
-    else if(!flip){ lx = e.clientY; ly = W - e.clientX; }
-    else { lx = H - e.clientY; ly = e.clientX; }
+    const W = window.innerWidth, H = window.innerHeight;
+    const lx = flip ? (W - e.clientX) : e.clientX;
+    const ly = flip ? (H - e.clientY) : e.clientY;
     return { x: lx*DPR, y: ly*DPR };
   }
   layout();
@@ -1583,7 +1550,7 @@ function openSignatureModal(record){
   canvas.addEventListener('pointerdown', e=>{ drawing=true; hasSignature=true; const p=pos(e); ctx.beginPath(); ctx.moveTo(p.x,p.y); ctx.lineTo(p.x+0.01,p.y); ctx.stroke(); });
   canvas.addEventListener('pointermove', e=>{ if(!drawing) return; const p=pos(e); ctx.lineTo(p.x,p.y); ctx.stroke(); });
   window.addEventListener('pointerup', onUp);
-  function onUp(){ drawing=false; if(layoutPending) layout(); }
+  function onUp(){ drawing=false; }
   function close(){
     window.removeEventListener('resize', layout); window.removeEventListener('orientationchange', layout); window.removeEventListener('pointerup', onUp);
     if(window.visualViewport) window.visualViewport.removeEventListener('resize', layout);
@@ -1592,7 +1559,8 @@ function openSignatureModal(record){
     host.innerHTML = '';
   }
   document.getElementById('sigClear').onclick = ()=>{ ctx.clearRect(0,0,canvas.width,canvas.height); hasSignature=false; };
-  flipBtn.onclick = ()=>{ flip = !flip; layout(); };
+  flipBtn.onclick = ()=>{ flip = !flip; stage.style.transform = flip ? 'rotate(180deg)' : 'none'; };
+  document.getElementById('sigPromptCancel').onclick = close;
   document.getElementById('sigCancel').onclick = close;
   document.getElementById('sigConfirm').onclick = ()=>{
     if(!hasSignature){ alert('請先簽名再送出'); return; }

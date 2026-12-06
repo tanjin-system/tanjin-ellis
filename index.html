@@ -511,12 +511,14 @@
   .modal-box.wide .tbl-nowrap{ width:100%; min-width:max-content; }
   .modal-box.wide .tbl-nowrap th, .modal-box.wide .tbl-nowrap td{ white-space:nowrap; padding:10px 14px; }
   .modal-box.wide .tbl-scroll{ overflow-x:auto; }
-  /* 簽名視窗：滿版（橫向簽名板，直拿手機時旋轉90度），見 openSignatureModal() */
+  /* 簽名視窗：滿版橫式簽名板，要求手機真的轉成橫向才顯示（不是直向就先擋著 .sig-rotate-prompt），見 openSignatureModal() */
   .sig-full{ position:fixed; inset:0; background:#15181D; z-index:300; overflow:hidden; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
-  #sigStage{ position:absolute; background:var(--panel); transform-origin:0 0; touch-action:none; }
+  .sig-rotate-prompt{ position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; color:var(--ink); background:var(--panel); font-size:15px; text-align:center; padding:24px; }
+  .sig-rotate-icon{ font-size:56px; margin-bottom:10px; animation:sigRotateHint 1.6s ease-in-out infinite; }
+  @keyframes sigRotateHint{ 0%,100%{ transform:rotate(0deg); } 50%{ transform:rotate(90deg); } }
+  #sigStage{ position:absolute; inset:0; background:var(--panel); touch-action:none; display:none; }
   #sigStage canvas{ position:absolute; inset:0; width:100%; height:100%; touch-action:none; display:block; }
   .sig-watermark{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:12vmax; color:rgba(0,0,0,.06); font-weight:700; pointer-events:none; letter-spacing:1.5vmax; white-space:nowrap; }
-  .sig-hint{ position:absolute; left:0; right:0; bottom:10px; text-align:center; font-size:13px; color:#8A929C; pointer-events:none; }
   .sig-bar{ position:absolute; top:0; left:0; right:0; display:flex; justify-content:space-between; align-items:center; padding:calc(10px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 10px calc(14px + env(safe-area-inset-left)); pointer-events:none; }
   .sig-bar button{ pointer-events:auto; }
   .sig-side{ display:flex; gap:10px; align-items:center; }
@@ -608,7 +610,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js" integrity="sha384-TcHRA3zBbn+Lexh5n+Oil4guNPOS3rjNDpGRAN46u/s/mB2IZ50ceC6TYDU2yvgK" crossorigin="anonymous"></script>
 <script defer src="js/supabase-client.js?v=1"></script>
 <script defer src="js/data-layer.js?v=42"></script>
-<script defer src="js/driver-ui.js?v=29"></script>
+<script defer src="js/driver-ui.js?v=30"></script>
 <script defer src="js/auth.js?v=1"></script>
 <script defer src="js/push.js?v=3"></script>
 <script defer src="js/voice.js?v=39"></script>
