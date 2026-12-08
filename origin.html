@@ -37,8 +37,11 @@
   .hbtn svg{ flex:none; }
   main{ max-width:560px; margin:0 auto; padding:14px; }
   .state-msg{ text-align:center; color:var(--ink-soft); padding:60px 16px; font-size:13.5px; }
-  .meta-row{ display:flex; flex-wrap:wrap; gap:12px; color:var(--ink-soft); font-size:12.5px; margin:0 0 14px; }
+  .anomaly-banner{ background:#FBEAE6; border:1px solid var(--red); color:var(--red); border-radius:var(--radius); padding:10px 12px; font-size:12.5px; margin:0 0 12px; line-height:1.9; }
+  .anomaly-chip{ display:inline-flex; align-items:center; border:1px solid var(--red); background:#fff; color:var(--red); font-size:12px; font-weight:600; padding:3px 9px; border-radius:10px; margin:2px 4px; cursor:pointer; font-family:inherit; }
+  .meta-row{ display:flex; flex-wrap:wrap; align-items:center; gap:12px; color:var(--ink-soft); font-size:12.5px; margin:0 0 14px; }
   .meta-row b{ color:var(--ink); font-weight:600; }
+  #datePick{ font:inherit; font-size:12.5px; border:1px solid var(--border); border-radius:4px; padding:3px 6px; color:var(--ink); background:var(--panel); }
   .grid{ display:flex; flex-direction:column; gap:10px; }
   .card{ background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:12px 14px; }
   .card.changed{ border:2px solid var(--red); padding:11px 13px; }
@@ -113,13 +116,11 @@ function loadNotes(originId){ try{ return JSON.parse(localStorage.getItem(notesK
 function saveNotes(originId, notes){ try{ localStorage.setItem(notesKey(originId), JSON.stringify(notes)); }catch(e){} }
 function loadSnapshot(originId){ try{ return JSON.parse(localStorage.getItem(snapKey(originId)) || '{}'); }catch(e){ return {}; } }
 function saveSnapshot(originId, snap){ try{ localStorage.setItem(snapKey(originId), JSON.stringify(snap)); }catch(e){} }
-// 用「車次名稱＋班別＋每一站的店名/通路」組一個指紋字串，拿來跟上次看到的比對行程是否被主控調整過。
-function routeFingerprint(route){ return route.name + '|' + route.shift + '|' + route.stops.map(s=>s.store+'/'+s.channel).join(','); }
 
-let currentOriginId = '', noteValues = {};
-function cardHtml(route, changed){
-  const rows = route.stops.map((s,i)=>{
-    const key = route.id + '-' + i;
+let currentOriginId = '', noteValues = {}, selectedDate = '';
+function cardHtml(route, stops, dateKey, changed){
+  const rows = stops.map((s,i)=>{
+    const key = route.id + '|' + dateKey + '-' + i;
     const val = noteValues[key] || '';
     return `
     <div class="stop-row">
@@ -131,7 +132,7 @@ function cardHtml(route, changed){
   const shiftClass = route.shift==='PM' ? 'pm' : 'am', shiftLabel = route.shift==='PM' ? '下午' : '上午';
   return `
     <div class="card${changed?' changed':''}">
-      <div class="route-name"><span class="name-text">${escapeHtml(route.name)}</span> <span class="pill ${shiftClass}">${shiftLabel}</span> <span class="stop-n">共 ${route.stops.length} 站</span>${changed?'<span class="changed-flag">⬤ 行程已調整</span>':''}</div>
+      <div class="route-name"><span class="name-text">${escapeHtml(route.name)}</span> <span class="pill ${shiftClass}">${shiftLabel}</span> <span class="stop-n">共 ${stops.length} 站</span>${changed?'<span class="changed-flag">⬤ 行程已調整</span>':''}</div>
       <div class="stops">${rows}</div>
     </div>`;
 }
@@ -141,6 +142,55 @@ document.addEventListener('input', (e)=>{
     saveNotes(currentOriginId, noteValues);
   }
 });
+
+// 每個車次可能同時存在好幾個「效期版本」（例如12/9單日異動、12/10又轉回來）。這支函式照
+// 日期字串（YYYY-MM-DD）找出哪一版在那天生效；找不到（例如查的日期比所有版本都早）就回傳 null。
+function versionForDate(route, dateStr){
+  const vs = route.versions || [];
+  return vs.find(v => v.start <= dateStr && (v.end == null || dateStr <= v.end)) || null;
+}
+function addDays(dateStr, n){
+  const d = new Date(dateStr + 'T00:00:00');
+  d.setDate(d.getDate() + n);
+  return d.toISOString().slice(0,10);
+}
+const LOOKAHEAD_DAYS = 14; // 往後掃幾天找「跟平常不一樣」的日子，太遠的異動還沒那麼急著提醒
+// 版本內容的簽章——用「店點＋通路」組出來，不是版本的 start_date。有些版本單純是主控重新存檔、
+// 期間往後延，店點內容其實完全沒變，這種情況不該被當成「跟平常不一樣」；只有實際店點清單
+// 真的不同的那幾天才算異動。
+function stopsFingerprint(v){ return v ? v.stops.map(s=>s.store+'/'+s.channel).join(',') : '__none__'; }
+// 掃描 [today, today+LOOKAHEAD_DAYS] 這個窗口，找出每個車次「跟大多數天不一樣」的日期——
+// 多數天用的內容當「平常」的基準，其餘日期只要內容跟基準不同就算「跟其他天不一樣」，
+// 不用猜測「哪個版本比較像異動」，單純比對窗口內實際出現的內容分佈。
+function findAnomalies(routes, today){
+  const anomalies = []; // { date, routeNames: [] }
+  const byDate = new Map();
+  for(let i=0; i<=LOOKAHEAD_DAYS; i++){
+    const d = addDays(today, i);
+    const perRouteVersion = routes.map(r=>({ route:r, v: versionForDate(r, d) }));
+    byDate.set(d, perRouteVersion);
+  }
+  routes.forEach(r=>{
+    const countByFp = new Map();
+    byDate.forEach((perRouteVersion)=>{
+      const entry = perRouteVersion.find(x=>x.route===r);
+      const fp = stopsFingerprint(entry && entry.v);
+      countByFp.set(fp, (countByFp.get(fp)||0) + 1);
+    });
+    let baselineFp = null, baselineCount = -1;
+    countByFp.forEach((cnt, k)=>{ if(cnt > baselineCount){ baselineCount = cnt; baselineFp = k; } });
+    byDate.forEach((perRouteVersion, d)=>{
+      const entry = perRouteVersion.find(x=>x.route===r);
+      const fp = stopsFingerprint(entry && entry.v);
+      if(fp !== baselineFp){
+        let a = anomalies.find(x=>x.date===d);
+        if(!a){ a = { date:d, routeNames:[] }; anomalies.push(a); }
+        a.routeNames.push(r.name);
+      }
+    });
+  });
+  return anomalies.sort((a,b)=>a.date.localeCompare(b.date));
+}
 
 let currentOriginLabel = '', currentData = null;
 // consume=false：只更新畫面上的資料，不要把「已看過」的比對基準往前推進。
@@ -154,26 +204,50 @@ function renderRoutes(data, consume = true){
   noteValues = loadNotes(currentOriginId);
   const content = document.getElementById('content');
   if(!data.routes.length){ content.innerHTML = '<div class="state-msg">目前沒有車次資料。</div>'; return; }
-  const totalStops = data.routes.reduce((s,r)=>s+r.stops.length, 0);
+  // 預設看「明天」：出發點通常是前一天就把隔天的事準備好，不是看「今天」。使用者可以自己
+  // 用日期選擇器改看其他天。日期選擇器切換不用重新打 API，直接用已經拿到的 versions 換算。
+  if(!selectedDate) selectedDate = addDays(data.today, 1);
+  renderForDate(selectedDate, consume);
+}
+function renderForDate(dateStr, consume){
+  const data = currentData;
+  selectedDate = dateStr;
+  const content = document.getElementById('content');
+  const anomalies = findAnomalies(data.routes, data.today);
+  const bannerHtml = anomalies.length ? `
+    <div class="anomaly-banner">⚠️ 接下來 ${LOOKAHEAD_DAYS} 天內，這些日子的行程跟平常不一樣：
+      ${anomalies.map(a=>`<button type="button" class="anomaly-chip" data-gotodate="${a.date}">${a.date.slice(5)}（${a.routeNames.join('、')}）</button>`).join('')}
+    </div>` : '';
+  const perRoute = data.routes.map(r=>({ route:r, v: versionForDate(r, dateStr) })).filter(x=>x.v && x.v.stops.length);
+  const totalStops = perRoute.reduce((s,x)=>s+x.v.stops.length, 0);
   const snap = loadSnapshot(currentOriginId);
   const nextSnap = {};
-  const cardsHtml = data.routes.map(r=>{
-    const fp = routeFingerprint(r);
-    nextSnap[r.id] = fp;
-    // 只有「之前看過這個車次、而且內容跟現在不一樣」才算異動；第一次看到的車次不算異動。
-    const changed = Object.prototype.hasOwnProperty.call(snap, r.id) && snap[r.id] !== fp;
-    return cardHtml(r, changed);
+  const cardsHtml = perRoute.map(({route, v})=>{
+    const fp = route.name + '|' + route.shift + '|' + v.stops.map(s=>s.store+'/'+s.channel).join(',');
+    const snapKeyName = route.id + '|' + dateStr;
+    nextSnap[snapKeyName] = fp;
+    const changed = Object.prototype.hasOwnProperty.call(snap, snapKeyName) && snap[snapKeyName] !== fp;
+    return cardHtml(route, v.stops, dateStr, changed);
   }).join('');
+  const isToday = dateStr === data.today;
+  const isTomorrow = dateStr === addDays(data.today, 1);
+  const dateLabel = isToday ? '今天' : (isTomorrow ? '明天' : '');
   content.innerHTML = `
+    ${bannerHtml}
     <div class="meta-row">
-      <span>共 <b>${data.routes.length}</b> 車次</span>
+      <span>查看日期：<input type="date" id="datePick" value="${dateStr}" min="${data.today}"> ${dateLabel ? `<b>（${dateLabel}）</b>` : ''}</span>
+      <span>共 <b>${perRoute.length}</b> 車次</span>
       <span>合計 <b>${totalStops}</b> 站</span>
-      <span>查詢日期：<b>${escapeHtml(data.today)}</b></span>
     </div>
-    <div id="shots"><div class="grid">${cardsHtml}</div></div>
-    <div class="footer-note">只顯示車次與店點順序，異動後重新整理即為最新版本；紅框代表行程自上次查看後被主控調整過。</div>
+    <div id="shots">${perRoute.length ? `<div class="grid">${cardsHtml}</div>` : '<div class="state-msg">這天沒有排定的車次。</div>'}</div>
+    <div class="footer-note">只顯示車次與店點順序，異動後重新整理即為最新版本；紅框代表這天的行程自上次查看後被主控調整過；預設顯示明天，可自行改選日期。</div>
   `;
-  if(consume) saveSnapshot(currentOriginId, nextSnap); // 看過一次之後才更新快照，紅框只提示「上次看之後有改」
+  if(consume) saveSnapshot(currentOriginId, Object.assign({}, snap, nextSnap)); // 看過一次之後才更新快照，紅框只提示「上次看之後有改」
+  const picker = document.getElementById('datePick');
+  if(picker) picker.onchange = ()=>{ if(picker.value) renderForDate(picker.value, true); };
+  content.querySelectorAll('[data-gotodate]').forEach(btn=>{
+    btn.onclick = ()=> renderForDate(btn.dataset.gotodate, true);
+  });
 }
 
 async function main(){

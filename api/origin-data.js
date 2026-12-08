@@ -33,15 +33,18 @@ module.exports = async (req, res) => {
       .map(p => ({ store: (p.drop_points && (p.drop_points.code || p.drop_points.address)) || '', channel: (p.drop_points && p.drop_points.channels && p.drop_points.channels.name) || '' }))
       : [];
 
+    // 2026-12-08：原本只挑「start_date 最新的一版」，但出發點通常是前一天就把隔天的事準備好，
+    // 如果主控一次排好「12/9單日異動、12/10又轉回來」這種夾在中間的版本，「挑最新」會從頭到尾
+    // 都顯示12/10那版，12/9當天打開查詢頁也看不到異動——整個單日異動對出發點來說是隱形的。
+    // 改成把「今天以後還有效」的版本全部回傳（含還沒開始生效的），讓前端自己照日期組合、讓
+    // 使用者挑日期查看，並且能提醒哪一天跟其他天不一樣，不再靠後端幫忙猜「該顯示哪一版」。
     const items = (routes || []).map(r => {
-      const versions = r.route_versions || [];
-      // 這個頁面本來就不碰費率/請款——效期制（start_date/end_date）是給計費用的，主控
-      // 調整行程時不管生效日填今天還是未來，起點都要馬上看到最新排定的內容，不要等到
-      // 生效當天才顯示；同一台車如果有好幾個版本，一律取 start_date 最新的那一個。
-      const latest = versions.slice().sort((a, b) => b.start_date.localeCompare(a.start_date))[0] || null;
-      const stops = stopsOf(latest);
-      return { id: r.id, name: r.name, shift: r.shift, stops };
-    }).filter(r => r.stops.length);
+      const versions = (r.route_versions || [])
+        .filter(v => v.end_date == null || v.end_date >= today)
+        .slice().sort((a, b) => a.start_date.localeCompare(b.start_date))
+        .map(v => ({ start: v.start_date, end: v.end_date, stops: stopsOf(v) }));
+      return { id: r.id, name: r.name, shift: r.shift, versions };
+    }).filter(r => r.versions.some(v => v.stops.length));
 
     res.setHeader('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=15');
     // originId／每個車次的 id 都只是內部的 UUID，沒有金額或個資意義，前端用來做「本機資料存取 key」
