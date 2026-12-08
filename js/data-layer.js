@@ -914,7 +914,9 @@ async function suggestDropPointCoordCorrections() {
     }
     const oldLat = dp.lat, oldLng = dp.lng;
     try {
-      await saveDropPointCoord(dpId, medLat, medLng);
+      // exact:true——這個座標是拿夥伴送達當下的真實GPS中位數校正出來的，比地址反查更可信，
+      // 所以順便清掉「座標可能不精確」的警示標記，不然店點涵蓋檢查會一直誤報已經校正過的店。
+      await saveDropPointCoord(dpId, medLat, medLng, true);
       await supabase.from('drop_point_coord_adjustments').insert({
         drop_point_id: dpId, old_lat: oldLat, old_lng: oldLng, new_lat: medLat, new_lng: medLng, sample_count: samples.length
       });
