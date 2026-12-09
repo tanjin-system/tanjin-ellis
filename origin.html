@@ -152,7 +152,11 @@ function versionForDate(route, dateStr){
 function addDays(dateStr, n){
   const d = new Date(dateStr + 'T00:00:00');
   d.setDate(d.getDate() + n);
-  return d.toISOString().slice(0,10);
+  // 不能用toISOString()取日期：那是轉成UTC再格式化，台灣是UTC+8，本地午夜換成UTC是
+  // 前一天下午，toISOString()印出來的日期會整個差一天（實測：addDays('2026-12-09',0)
+  // 會印出'2026-12-08'）。改成直接讀本地年/月/日組字串，不經過UTC換算就不會有這個問題。
+  const y = d.getFullYear(), m = String(d.getMonth()+1).padStart(2,'0'), day = String(d.getDate()).padStart(2,'0');
+  return `${y}-${m}-${day}`;
 }
 const LOOKAHEAD_DAYS = 14; // 往後掃幾天找「跟平常不一樣」的日子，太遠的異動還沒那麼急著提醒
 // 版本內容的簽章——用「店點＋通路」組出來，不是版本的 start_date。有些版本單純是主控重新存檔、
