@@ -12,6 +12,20 @@ const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SER
 
 function taipeiToday() { return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10); }
 
+// 車次代號(routes.seq)是文字（例如「第一車」「第十車」「第七車（星期一）」），不是數字，直接照
+// 字串排序會變成「第一車」「第十車」排在「第二車」前面這種亂序（因為是逐字元比較，不是比大小）。
+// 這裡把開頭的中文數字解析出來，照真正的車次順序排，解析不出數字的（理論上不該發生）排到最後。
+const CN_NUM = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+function seqNumber(seq) {
+  const m = /^第([一二三四五六七八九十]+)車/.exec(seq || '');
+  if (!m) return 9999;
+  const s = m[1];
+  if (CN_NUM[s] != null) return CN_NUM[s];
+  if (s[0] === '十') return 10 + (CN_NUM[s[1]] || 0); // 十一~十九
+  if (s[1] === '十') return (CN_NUM[s[0]] || 0) * 10 + (s[2] ? (CN_NUM[s[2]] || 0) : 0); // 二十、二十一...
+  return 9999;
+}
+
 module.exports = async (req, res) => {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method Not Allowed' });
   const token = String(req.query.token || '').trim();
@@ -27,6 +41,9 @@ module.exports = async (req, res) => {
       .select('id, name, seq, shift, created_at, route_versions(id, start_date, end_date, route_version_points(sequence_no, drop_points(code, address, channels(name))))')
       .eq('origin_id', origin.id).eq('status', 'active').order('shift').order('created_at');
     if (rErr) throw new Error(rErr.message);
+    // 資料庫查出來的順序只是暫時的（依shift／建立時間），這裡才是真正決定畫面顯示順序的地方：
+    // 同一班次內，照車次代號的實際數字排，不是照建立先後。
+    (routes || []).sort((a, b) => (a.shift || '').localeCompare(b.shift || '') || seqNumber(a.seq) - seqNumber(b.seq) || (a.seq || '').localeCompare(b.seq || ''));
 
     const stopsOf = (version) => version ? (version.route_version_points || [])
       .slice().sort((a, b) => a.sequence_no - b.sequence_no)
