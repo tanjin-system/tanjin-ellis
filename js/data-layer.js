@@ -164,6 +164,7 @@ function mapStatement(row) {
     payMethod: row.pay_method || 'transfer',
     periodStart: row.period_start || null, periodEnd: row.period_end || null, payDate: row.pay_date || null,
     status: row.status, confirmedAt: row.confirmed_at, signedAt: row.signed_at,
+    createdAt: row.created_at,
     signatureDataUrl: null, adminAcked: row.admin_acked
   };
 }
