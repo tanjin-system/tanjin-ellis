@@ -5770,7 +5770,7 @@ function renderPayrollPage(c){
         <div id="aNoteField" class="field"><label>備註</label><input id="aNote"></div>
       </div>
       <div id="aDateField" class="field" style="max-width:240px;"><label>調整項日期（區間勞報單依此歸入；留空＝該月1日，只算進月結）</label><input id="aDate" type="date">
-        <div id="aAdvanceHint" class="note" style="margin-top:4px;" hidden>預支撥款固定次月15號，所以這裡的日期15號（含）以前算上個月的預支、16號起算當月，系統會自動算，不用另外改「結算月份」。</div>
+        <div id="aAdvanceHint" class="note" style="margin-top:4px;" hidden>預支要放進哪個月，由上面「結算月份」決定：這裡日期留空就是算進目前選的結算月份；有填日期則改算日期自己的月份。</div>
       </div>
       <div id="aDeferFields" hidden>
         <p class="note" style="margin-top:0;">夥伴同意晚點領時使用（例如 9月做的事併入10月薪資、11/15才撥款）：選區間、歸屬月份（算進哪個月的應付/匯款清單）、預計付款日（實際轉帳日），把那段期間已完成、還沒付的任務掛帳。到了歸屬月份，透過「夥伴匯款清單」的「登記全部已付款」一起處理即可，不用在這裡單獨標記付款。夥伴的「我的報酬」也會看到待領金額。不影響勞報單。</p>
