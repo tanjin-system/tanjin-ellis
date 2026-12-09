@@ -206,7 +206,12 @@ function renderRoutes(data, consume = true){
   if(!data.routes.length){ content.innerHTML = '<div class="state-msg">目前沒有車次資料。</div>'; return; }
   // 預設看「明天」：出發點通常是前一天就把隔天的事準備好，不是看「今天」。使用者可以自己
   // 用日期選擇器改看其他天。日期選擇器切換不用重新打 API，直接用已經拿到的 versions 換算。
-  if(!selectedDate) selectedDate = addDays(data.today, 1);
+  // 後端只回傳「今天以後」還有效的版本（見api/origin-data.js，太久以前結束的版本不會回傳）；
+  // 這個頁面常被背景計時器悄悄刷新，如果頁面整夜開著沒關，跨過午夜後data.today會往後推一天，
+  // 原本選的日期（例如「今天」）就變成過去式、後端不再回傳那天的版本資料，畫面會變成那個
+  // 車次整個消失、但異動提示列又把它當成「異動」列出來（因為查不到版本跟平常不一樣）——
+  // 要在這裡把選到的日期拉回來，不能讓它停在一個後端已經不保留資料的過去日期。
+  if(!selectedDate || selectedDate < data.today) selectedDate = addDays(data.today, 1);
   renderForDate(selectedDate, consume);
 }
 function renderForDate(dateStr, consume){
