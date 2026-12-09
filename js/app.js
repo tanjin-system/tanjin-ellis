@@ -693,7 +693,12 @@ function parseTaiwanInvoiceQR(text){
   const amountHex = head.slice(29,37);
   const amount = parseInt(amountHex,16);
   if(!Number.isFinite(amount) || amount<=0) return null;
-  return { invoiceNo, date, amount };
+  // 買方統編固定在第38~45碼。掃描當下直接跟公司統編比對，就能馬上告訴夥伴這張發票
+  // 能不能算代墊款，不用等主控事後人工核對「有沒有打統編」這一項——00000000是個人
+  // 消費沒打統編時的固定值，不是真的統編。
+  const buyerTaxId = head.slice(37,45);
+  const taxIdStatus = buyerTaxId === PAYROLL_PAYER_TAX_ID ? 'match' : (buyerTaxId === '00000000' ? 'missing' : 'mismatch');
+  return { invoiceNo, date, amount, buyerTaxId, taxIdStatus };
 }
 // 掃發票QR：跟openCameraCapture()同一套鏡頭開關/串流處理方式，差別是這裡不是等
 // 使用者按快門，而是用requestAnimationFrame連續把目前畫面丟給jsQR辨識，掃到

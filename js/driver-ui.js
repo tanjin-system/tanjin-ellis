@@ -1083,7 +1083,15 @@ function renderFuelPanel(){
     document.getElementById('fcInvoice').value = r.invoiceNo;
     document.getElementById('fcAmount').value = r.amount;
     if(r.date) document.getElementById('fcDate').value = r.date;
-    toast(`已掃描發票 ${r.invoiceNo}，${r.date||''} 金額 $${money(r.amount)}，請確認類別後送出`);
+    // 統編核對提早到掃描當下就告訴夥伴，不用等主控事後人工核對才發現這張發票不能算代墊款；
+    // 不擋送出（主控確認前還可以修改/刪除，真的拿錯發票還有機會補救），只是先提醒。
+    if(r.taxIdStatus === 'missing'){
+      alert(`已掃描發票 ${r.invoiceNo}，但這張發票沒有打統編，不符合代墊款資格。請回去請店家補登公司統編（${PAYROLL_PAYER_TAX_ID}）、換一張再申報。`);
+    } else if(r.taxIdStatus === 'mismatch'){
+      alert(`已掃描發票 ${r.invoiceNo}，但統編是 ${r.buyerTaxId}，跟公司統編（${PAYROLL_PAYER_TAX_ID}）不一樣，請確認是不是拿錯發票或請店家打錯了。`);
+    } else {
+      toast(`已掃描發票 ${r.invoiceNo}，${r.date||''} 金額 $${money(r.amount)}，統編正確✅ 請確認類別後送出`);
+    }
   };
   document.getElementById('fcSubmit').onclick = async ()=>{
     const input = { driverId:dId, category:document.getElementById('fcCategory').value, date:document.getElementById('fcDate').value, amount:document.getElementById('fcAmount').value, invoiceNo:document.getElementById('fcInvoice').value, note:document.getElementById('fcNote').value };
