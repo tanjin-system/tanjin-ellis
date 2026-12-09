@@ -5769,8 +5769,11 @@ function renderPayrollPage(c){
         <div id="aAmountField" class="field"><label>金額</label><input id="aAmount" type="number"></div>
         <div id="aNoteField" class="field"><label>備註</label><input id="aNote"></div>
       </div>
-      <div id="aDateField" class="field" style="max-width:240px;"><label>調整項日期（區間勞報單依此歸入；留空＝該月1日，只算進月結）</label><input id="aDate" type="date">
-        <div id="aAdvanceHint" class="note" style="margin-top:4px;" hidden>預支要放進哪個月，由上面「結算月份」決定：這裡日期留空就是算進目前選的結算月份；有填日期則改算日期自己的月份。</div>
+      <div class="grid2">
+        <div id="aDateField" class="field"><label id="aDateLabel">調整項日期（區間勞報單依此歸入；留空＝該月1日，只算進月結）</label><input id="aDate" type="date">
+          <div id="aAdvanceHint" class="note" style="margin-top:4px;" hidden>這裡只記錄實際給錢的日期，不影響算在哪個月——同一天給的錢，可能要扣不同月份的報酬，歸屬月份請用右邊選。</div>
+        </div>
+        <div id="aAdvanceMonthField" class="field" hidden><label>預支算在哪個月</label><select id="aAdvanceMonth">${monthOptionsHtml(month)}</select></div>
       </div>
       <div id="aDeferFields" hidden>
         <p class="note" style="margin-top:0;">夥伴同意晚點領時使用（例如 9月做的事併入10月薪資、11/15才撥款）：選區間、歸屬月份（算進哪個月的應付/匯款清單）、預計付款日（實際轉帳日），把那段期間已完成、還沒付的任務掛帳。到了歸屬月份，透過「夥伴匯款清單」的「登記全部已付款」一起處理即可，不用在這裡單獨標記付款。夥伴的「我的報酬」也會看到待領金額。不影響勞報單。</p>
@@ -6399,11 +6402,14 @@ function renderPayrollPage(c){
   if(aTypeEl && addAdjBtn){
     const syncAFields = ()=>{
       const isDefer = aTypeEl.value==='defer';
+      const isAdvance = aTypeEl.value==='advance';
       document.getElementById('aAmountField').hidden = isDefer;
       document.getElementById('aNoteField').hidden = isDefer;
       document.getElementById('aDateField').hidden = isDefer;
       document.getElementById('aDeferFields').hidden = !isDefer;
-      document.getElementById('aAdvanceHint').hidden = isDefer || aTypeEl.value!=='advance';
+      document.getElementById('aAdvanceMonthField').hidden = isDefer || !isAdvance;
+      document.getElementById('aAdvanceHint').hidden = isDefer || !isAdvance;
+      document.getElementById('aDateLabel').textContent = isAdvance ? '實際預支日期（選填，只是記錄哪天給的錢）' : '調整項日期（區間勞報單依此歸入；留空＝該月1日，只算進月結）';
       addAdjBtn.textContent = isDefer ? '掛帳' : '新增調整項';
       addAdjBtn.className = isDefer ? 'btn amber' : 'btn ghost';
     };
@@ -6418,7 +6424,9 @@ function renderPayrollPage(c){
     if(!driverId||!amount){ alert('請選擇夥伴並輸入金額'); return; }
     try{
       const aDate = document.getElementById('aDate').value || null;
-      await createAdjustment({ driverId, month: monthStr, date: aDate, type: document.getElementById('aType').value, amount, note: document.getElementById('aNote').value.trim() });
+      const isAdvance = aTypeEl.value==='advance';
+      const targetMonth = isAdvance ? document.getElementById('aAdvanceMonth').value : monthStr;
+      await createAdjustment({ driverId, month: targetMonth, date: aDate, type: document.getElementById('aType').value, amount, note: document.getElementById('aNote').value.trim() });
       refresh();
     }catch(err){ alert(err.message); }
   };

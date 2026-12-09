@@ -2230,14 +2230,22 @@ async function bulkDeleteRouteVersions(ids) {
 // 純月結用）視為該月1日。已被任何勞報單（月結或區間）涵蓋的日期不能再新增調整項。
 async function createAdjustment(input) {
   const date = input.date || null;
-  // 預支歸屬月份改成由主控直接決定（上面「結算月份」選哪個月，沒填日期就算哪個月），
-  // 不再用15號撥款日自動往前推算——主控比系統更清楚這筆預支實際上要算在哪個月。
-  // 填了日期的話，跟其他調整類型（加項/減項/代墊款/掛帳）一樣，日期自己的月份就是歸屬月份。
-  const month = date ? date.slice(0, 7) : input.month;
+  // 預支的「實際給錢日期」跟「歸屬月份」是兩件獨立的事：同一天給的錢，可能一筆要扣
+  // 上個月的報酬、一筆要扣這個月的，沒辦法從日期反推，所以預支一律用主控直接選的
+  // 歸屬月份（input.month），日期只是記錄用、不影響算在哪個月。其他調整類型（加項/
+  // 減項/代墊款/掛帳）維持原規則：日期自己的月份就是歸屬月份，沒填日期才用結算月份。
+  const month = (date && input.type !== 'advance') ? date.slice(0, 7) : input.month;
   // 代墊款（發票）要跟著區間勞報單依日期拆分，一定要有日期；其他調整項日期選填（沒填視為該月1日）。
   if (input.type === 'reimbursement' && !date) throw new Error('代墊款請填「調整項日期」（用發票日期），區間勞報單才會依日期歸入正確的期間。');
-  const covered = findCoveringStatement(input.driverId, date || (month + '-01'));
-  if (covered) throw new Error(`${date || month} 已經被勞報單（${statementLabel(covered)}）涵蓋並凍結，無法再新增調整項。如需調整請先收回那份勞報單。`);
+  // 預支不參與月結/區間勞報單的日期拆分，只要看歸屬月份本身有沒有被鎖；其他類型則照
+  // 實際日期（沒填視為該月1日）檢查有沒有被某張勞報單涵蓋。
+  if (input.type === 'advance') {
+    const monthCovered = findOverlappingStatement(input.driverId, month + '-01', monthEndStr(month));
+    if (monthCovered) throw new Error(`${month} 已經被勞報單（${statementLabel(monthCovered)}）鎖定，無法再新增預支。如需調整請先收回那份勞報單。`);
+  } else {
+    const covered = findCoveringStatement(input.driverId, date || (month + '-01'));
+    if (covered) throw new Error(`${date || month} 已經被勞報單（${statementLabel(covered)}）涵蓋並凍結，無法再新增調整項。如需調整請先收回那份勞報單。`);
+  }
   const supabase = getSupabase();
   const { data, error } = await supabase.from('adjustments').insert({
     driver_id: input.driverId, adjustment_month: `${month}-01`, adjustment_date: date,
