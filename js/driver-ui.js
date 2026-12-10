@@ -178,8 +178,12 @@ function assignmentShiftKey(a){
 // （過了那天不然就沒有地方可以按完成了）。舊的排在前面。
 function myOpenTasks(dId){
   const today = todayStr(), weekAgo = ymd(addDays(today, -7));
+  // 2026-12-10修：過去一週內「排定中」（連拍照、開始任務都忘了點）的任務原本完全不會
+  // 出現在這裡，夥伴過了那天就再也看不到、補不回去，卡死（只有「執行中」能補）。
+  // 使用者實測發現一趟R10忘記拍照也忘記點完成，兩邊都看不到也點不到——改成跟「執行中」
+  // 一樣，排定中也能在過去一週內補辦。
   return state.data.assignments.filter(a=>a.driverId===dId && !a.isSupport && a.published!==false && (
-      (a.date===today && a.status!=='completed') || (a.date<today && a.date>=weekAgo && a.status==='in_progress')))
+      (a.date===today && a.status!=='completed') || (a.date<today && a.date>=weekAgo && a.status!=='completed')))
     .sort((a,b)=> a.date.localeCompare(b.date) || assignmentShiftKey(a)-assignmentShiftKey(b));
 }
 function renderToday(c){

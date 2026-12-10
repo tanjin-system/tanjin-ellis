@@ -5501,8 +5501,8 @@ function renderAssignmentDetail(id, box){
         <button class="btn ghost" id="afReassignBtn" style="padding:5px 12px; font-size:12px;">換夥伴…</button>
       </div>` : ''}
       <p class="note" style="margin:8px 0;">完成狀態由夥伴端自行操作，完成後會自動封存，主控端無需再次確認。</p>
-      ${a.status==='in_progress' && a.published!==false ? `<div class="note" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; border-color:var(--amber);">
-        <span>夥伴忘了按「完成任務」（過了那天他自己也能補按，但你也可以直接處理）：</span>
+      ${(a.status==='in_progress' || (a.status==='scheduled' && a.date<=todayStr())) && a.published!==false ? `<div class="note" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; border-color:var(--amber);">
+        <span>${a.status==='scheduled' ? '夥伴連「開始任務」都忘了點（完全沒拍照）' : '夥伴忘了按「完成任務」'}（過了那天他自己也能補按，但你也可以直接處理）：</span>
         <button class="btn amber" id="afForceComplete" style="padding:5px 10px; font-size:12px;">主控代為完成</button>
       </div>` : ''}
       ${a.dropPoints.map(dp=>`<div class="drop-point">${dpLabel(dp)}（${channelName(dp.channelId)}） ${dp.status==='completed'?'<span class="badge completed">已完成</span>':dp.issueReason?`<span class="badge pending">未完成：${dp.issueReason}</span>`:'<span class="badge pending">待完成</span>'}${dp.helperId?` <span class="badge" style="background:#E3EEF7; color:#2F6EA5;">${dp.status==='completed'?'支援完成':'支援中'}：${escapeHtml(dp.helperName||'')}</span>${dp.status!=='completed'?` <button class="btn ghost" data-revokedel="${dp.delegationId}" style="padding:2px 8px; font-size:11.5px;">收回</button>`:''}`:''}</div>`).join('')}
