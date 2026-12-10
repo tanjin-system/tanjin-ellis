@@ -2482,12 +2482,21 @@ async function recordMonthlyPayment({ driverId, monthStr, payDate, method }) {
   const deferredInUnpaid = history.filter(t => (t.date < monthStart || t.date > monthEnd) && t.payDueMonth === monthStr && !(Number(t.paidAmount) > 0));
   const freshTargets = [...ownUnpaid, ...deferredInUnpaid];
   await ensureAdjustmentsRange(monthStart);
-  const advanceTotal = advanceTotalInRange(driverId, monthStart, monthEnd);
+  // 預支依「歸屬月份」算（跟 computeDriverPayable()/報酬結算頁、匯款清單同一套規則），不是
+  // 依實際給錢日期——advanceTotalInRange()是給「期間付款」用的舊邏輯，給錢日期可能跟歸屬
+  // 月份不同月（例如12/2給的錢算在11月），照日期找會漏算，登記付款的金額就會跟畫面顯示的
+  // 「可領淨額」對不起來（2026-12-10修，大頭11月的案例）。
+  const advanceTotal = (state.data.adjustments || []).filter(a => a.driverId === driverId && a.type === 'advance' && a.month === monthStr)
+    .reduce((s, a) => s + Math.abs(Number(a.amount) || 0), 0);
   // 這個月的加項／減項（跟 statementNetFromAdjustments() 同一套規則，排除預支／代墊款）。
   const monthAdj = (state.data.adjustments || []).filter(a => a.driverId === driverId && a.month === monthStr && a.type !== 'advance' && a.type !== 'reimbursement');
   const adjNet = monthAdj.reduce((s, a) => s + (a.type === 'add' ? Number(a.amount) : -Math.abs(Number(a.amount))), 0);
   const tripGross = freshTargets.reduce((s, t) => s + tripPay(t), 0);
-  const paying = Math.max(0, Math.round((tripGross + adjNet - advanceTotal) * 100) / 100);
+  // 承接前幾個月還沒扣完的超支餘額（跟「夥伴匯款清單」同一套 computeCarryInMap()，負數或0）——
+  // 漏掉這塊的話，登記付款的金額會比畫面上的「可領淨額」多付出這部分（2026-12-10修）。
+  const carryMap = await computeCarryInMap(monthStr, [driverId]);
+  const carryIn = carryMap.get(driverId) || 0;
+  const paying = Math.max(0, Math.round((tripGross + adjNet - advanceTotal + carryIn) * 100) / 100);
   if (paying <= 0) return { count: 0, total: 0 }; // 這個月（含掛帳、加減項）沒有要付的，批次情境下當作跳過這個人，不當成錯誤中斷整批
   const group = crypto.randomUUID();
   let writes; // { id, patch }[]
