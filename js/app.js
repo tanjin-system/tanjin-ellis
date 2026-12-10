@@ -5648,22 +5648,26 @@ function payrollSlipHtml(driver, monthStr, r, ded, opts){
   // 由公司依憑證支付；呼叫端用 slipUsesV2(record) 決定要不要用新版（opts.v2）。
   const v2 = opts.v2 !== false;
   const svcName = escapeHtml(opts.serviceName || DEFAULT_SERVICE_NAME);
+  // 2026-12-10改：會計師要求「到店協助理貨勞務」這行要顯示扣掉代墊款之後的純勞務所得
+  // （不是含代墊款的車趟報酬），代墊款另外用「加」的方式列在下一行加回去湊成報酬總額，
+  // 不要讓人誤以為代墊款是從勞務費裡扣的——這兩行相加本來就該等於下面「報酬總額」。
+  const reimb = Number(r.reimbursement)||0;
+  const svcAmount = r.tripTotal - reimb;
   if(r.trips.length){
     contentRows.push(v2
-      ? `<tr><td>${dateLabel}</td><td>${svcName}</td><td>${thisPeriod}完成指定據點之${svcName}（共計 1 式）</td><td>1</td><td>式</td><td>—</td><td class="amount">$${money(r.tripTotal)}</td><td>—</td></tr>`
-      : `<tr><td>${dateLabel}</td><td>車趟服務報酬</td><td>${thisPeriod}共完成 ${r.trips.length} 趟車</td><td>${r.trips.length}</td><td>趟</td><td>—</td><td class="amount">$${money(r.tripTotal)}</td><td>—</td></tr>`);
+      ? `<tr><td>${dateLabel}</td><td>${svcName}</td><td>${thisPeriod}完成指定據點之${svcName}（共計 1 式）</td><td>1</td><td>式</td><td>—</td><td class="amount">$${money(svcAmount)}</td><td>—</td></tr>`
+      : `<tr><td>${dateLabel}</td><td>車趟服務報酬</td><td>${thisPeriod}共完成 ${r.trips.length} 趟車</td><td>${r.trips.length}</td><td>趟</td><td>—</td><td class="amount">$${money(svcAmount)}</td><td>—</td></tr>`);
   }
   r.adjustments.filter(a=>a.type!=='advance' && a.type!=='reimbursement').forEach(a=>{
     const amt = a.type==='deduct' ? -Math.abs(Number(a.amount)) : Number(a.amount);
     contentRows.push(`<tr><td>${dateLabel}</td><td>${adjTypeLabel(a.type)}</td><td>${a.note||'—'}</td><td>1</td><td>筆</td><td>—</td><td class="amount">${amt>=0?'':'-'}$${money(Math.abs(amt))}</td><td>—</td></tr>`);
   });
   // 代墊款（例如油資，憑證開公司統編）：這筆錢已經包含在車趟報酬裡一起付給
-  // 夥伴，但屬於代墊還款、不是所得，所以在這裡逐筆列為「減項」拆出來，所得額
-  // 才是扣稅／補充保費的計算基礎；報酬總額與夥伴實際拿到的錢都不受影響。
-  const reimb = Number(r.reimbursement)||0;
+  // 夥伴，但屬於代墊還款、不是所得，所以在這裡逐筆列為「加項」加回純勞務所得，
+  // 所得額才是扣稅／補充保費的計算基礎；報酬總額與夥伴實際拿到的錢都不受影響。
   if(reimb>0){
     const items = r.adjustments.filter(a=>a.type==='reimbursement');
-    contentRows.push(`<tr><td>${dateLabel}</td><td>減：代墊款（憑證歸公司，非所得）</td><td>共 ${items.length} 筆，明細詳見附件（第2頁）</td><td>${items.length}</td><td>筆</td><td>—</td><td class="amount">-$${money(reimb)}</td><td>—</td></tr>`);
+    contentRows.push(`<tr><td>${dateLabel}</td><td>加：代墊款（憑證歸公司，非所得）</td><td>共 ${items.length} 筆，明細詳見附件（第2頁）</td><td>${items.length}</td><td>筆</td><td>—</td><td class="amount">$${money(reimb)}</td><td>—</td></tr>`);
   }
   const sigCell = opts.signatureDataUrl
     ? `<img src="${opts.signatureDataUrl}" style="max-height:56px; max-width:100%;">`
