@@ -1518,6 +1518,7 @@ const ADMIN_TABS = [
   {id:'drivers', label:'夥伴資料', icon:'👥', group:'基本資料'},
   {id:'channels', label:'通路管理', icon:'🏷️', group:'基本資料'},
   {id:'dropPoints', label:'店點資料庫', icon:'📍', group:'基本資料'},
+  {id:'dpByRegion', label:'依區域看店點', icon:'🗺️', group:'基本資料'},
   {id:'origins', label:'任務起點資料庫', icon:'🏭', group:'基本資料'},
   {id:'routes', label:'路線管理', icon:'🛣️', group:'基本資料'},
   {id:'payroll', label:'報酬結算', icon:'💰', group:'帳務'},
@@ -1738,7 +1739,7 @@ function renderContent(){
   const mainEl = c && c.closest('main');
   if(mainEl) mainEl.classList.toggle('wide', !inDriverView);
   if(!inDriverView){
-    ({home:renderHomeAdmin, carbon_inbox:renderCarbonInbox, warroom:renderWarRoom, announcements:renderAnnouncements, schedule:renderScheduleAdmin, drivers:renderDrivers, channels:renderChannels, dropPoints:renderDropPoints,
+    ({home:renderHomeAdmin, carbon_inbox:renderCarbonInbox, warroom:renderWarRoom, announcements:renderAnnouncements, schedule:renderScheduleAdmin, drivers:renderDrivers, channels:renderChannels, dropPoints:renderDropPoints, dpByRegion:renderDpByRegion,
       origins:renderOrigins, routes:renderRoutes, payroll:renderPayrollPage, paymentList:renderPaymentList, billing:renderBilling, export:renderExport, settings:renderSettings})[state.tab](c);
   } else {
     if(!state.activeDriverId && state.data.drivers.length) state.activeDriverId = state.data.drivers[0].id;
@@ -3065,6 +3066,87 @@ function renderChannelList(){
 let editingDpId = null;
 let dpOnlyMissing = false; // 店點資料庫「只看未排入路線的店」篩選
 const dpExpandedChannels = new Set(); // 使用者手動展開過的通路id，預設全部收合
+// ---------- 依區域看店點（自動依地址開頭的縣市分組，台北市＋新北市合併成「雙北」） ----------
+// 縣市名稱直接從地址字串判斷，不需要額外在店點資料上手動維護「區域」欄位，店點地址本身
+// 一改，這裡的分組就自動跟著變，不會跟實際地址不同步。
+const DP_REGION_CITY_LIST = ['台北市','臺北市','新北市','桃園市','台中市','臺中市','台南市','臺南市','高雄市','基隆市','新竹市','新竹縣','苗栗縣','彰化縣','南投縣','雲林縣','嘉義市','嘉義縣','屏東縣','宜蘭縣','花蓮縣','台東縣','臺東縣','澎湖縣','金門縣','連江縣'];
+function dpRegionOf(address){
+  const addr = String(address||'').trim();
+  const city = DP_REGION_CITY_LIST.find(c=>addr.startsWith(c));
+  if(!city) return '未知（地址看不出縣市）';
+  if(city==='台北市' || city==='臺北市' || city==='新北市') return '雙北';
+  return city.replace('臺','台');
+}
+let dpRegionExpanded = new Set(); // 使用者手動展開過的區域名稱，預設全部收合
+function renderDpByRegion(c){
+  c.innerHTML = `
+    <h2 class="section-title">依區域看店點</h2>
+    <p class="section-sub">把「店點資料庫」裡的所有店，依地址開頭的縣市自動分組；台北市、新北市合併算成「雙北」一區。地址一改，分組自動跟著變，不用另外維護。</p>
+    <div class="field"><label>搜尋地址或代號</label><input id="dpRegionSearch" value="${escapeHtml(state._dpRegionSearchInit||'')}" placeholder="輸入關鍵字篩選"></div>
+    <div style="display:flex; gap:10px; margin-bottom:10px;">
+      <button class="btn ghost" id="dpRegionExpandAll" style="padding:5px 12px; font-size:12.5px;">全部展開</button>
+      <button class="btn ghost" id="dpRegionCollapseAll" style="padding:5px 12px; font-size:12.5px;">全部收合</button>
+    </div>
+    <div id="dpRegionBody"></div>
+  `;
+  state._dpRegionSearchInit = '';
+  document.getElementById('dpRegionSearch').oninput = renderDpRegionBody;
+  document.getElementById('dpRegionExpandAll').onclick = ()=>{ state.data.dropPoints.forEach(dp=>dpRegionExpanded.add(dpRegionOf(dp.address))); renderDpRegionBody(); };
+  document.getElementById('dpRegionCollapseAll').onclick = ()=>{ dpRegionExpanded.clear(); renderDpRegionBody(); };
+  renderDpRegionBody();
+}
+function renderDpRegionBody(){
+  const wrap = document.getElementById('dpRegionBody'); if(!wrap) return;
+  const keyword = (document.getElementById('dpRegionSearch').value||'').trim().toLowerCase();
+  const byRegion = new Map();
+  state.data.dropPoints.forEach(dp=>{
+    const region = dpRegionOf(dp.address);
+    if(!byRegion.has(region)) byRegion.set(region, []);
+    byRegion.get(region).push(dp);
+  });
+  const regions = [...byRegion.keys()].sort((a,b)=>{
+    if(a==='雙北') return -1; if(b==='雙北') return 1;
+    if(a==='未知（地址看不出縣市）') return 1; if(b==='未知（地址看不出縣市）') return -1;
+    return byRegion.get(b).filter(dp=>dp.status!=='inactive').length - byRegion.get(a).filter(dp=>dp.status!=='inactive').length;
+  });
+  wrap.innerHTML = regions.map(region=>{
+    let rows = byRegion.get(region);
+    if(keyword) rows = rows.filter(dp=> dp.address.toLowerCase().includes(keyword) || (dp.code||'').toLowerCase().includes(keyword));
+    if(keyword && !rows.length) return '';
+    const activeRows = rows.filter(dp=>dp.status!=='inactive');
+    const inactiveRows = rows.filter(dp=>dp.status==='inactive');
+    const collapsed = !dpRegionExpanded.has(region) && !keyword;
+    const rowHtml = dp=>`<tr><td class="mono">${dp.code||'—'}</td><td>${escapeHtml(dp.address)}</td><td>${escapeHtml(channelName(dp.channelId))}</td><td><span class="badge ${dp.status==='inactive'?'pending':'completed'}">${dp.status==='inactive'?'已停用':'使用中'}</span></td>
+      <td><button class="btn ghost" data-dpregionedit="${dp.id}">到店點資料庫編輯</button></td></tr>`;
+    return `<div class="panel fold ${collapsed?'':'open'}" data-dpregiontoggle="${escapeHtml(region)}">
+      <div class="fold-head">
+        <span class="fold-title">${escapeHtml(region)}（使用中 ${activeRows.length}${inactiveRows.length?`　已停用 ${inactiveRows.length}`:''}）</span><span class="fold-chev">${collapsed?'展開 ▸':'收合 ▾'}</span>
+      </div>
+      <div class="fold-body" style="${collapsed?'display:none;':''}">
+      <table><thead><tr><th>代號</th><th>地址</th><th>所屬通路</th><th>狀態</th><th></th></tr></thead>
+        <tbody>${activeRows.map(rowHtml).join('') || `<tr><td colspan="5"><div class="empty">此區域目前沒有使用中的店點</div></td></tr>`}</tbody>
+      </table>
+      ${inactiveRows.length ? `<details class="fold-d" style="margin-top:8px;" ${keyword?'open':''}><summary style="font-size:12.5px; color:var(--ink-soft);"><span>已停用的店點（${inactiveRows.length}）</span></summary>
+        <table><thead><tr><th>代號</th><th>地址</th><th>所屬通路</th><th>狀態</th><th></th></tr></thead><tbody>${inactiveRows.map(rowHtml).join('')}</tbody></table></details>` : ''}
+      </div>
+    </div>`;
+  }).join('') || '<div class="empty">沒有符合條件的店點</div>';
+  wrap.querySelectorAll('[data-dpregiontoggle]').forEach(h=>{
+    h.onclick = (e)=>{
+      if(clickedInFoldBody(e)) return;
+      const key = h.dataset.dpregiontoggle;
+      if(dpRegionExpanded.has(key)) dpRegionExpanded.delete(key); else dpRegionExpanded.add(key);
+      renderDpRegionBody();
+    };
+  });
+  wrap.querySelectorAll('[data-dpregionedit]').forEach(btn=>{
+    btn.onclick = (e)=>{
+      e.stopPropagation();
+      const dp = state.data.dropPoints.find(x=>x.id===btn.dataset.dpregionedit); if(!dp) return;
+      state._dpSearchInit = dp.code || dp.address; dpOnlyMissing = false; switchTab('dropPoints');
+    };
+  });
+}
 // ---------- 店點涵蓋檢查面板（店點資料庫＋路線管理頂端共用） ----------
 // 規則見 js/data-layer.js 的 computeCoverage()。只做檢查與導引，不會自動改任何路線。
 state._cov = state._cov || { asOf:'today', open:null };
