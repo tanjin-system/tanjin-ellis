@@ -2496,7 +2496,16 @@ async function recordMonthlyPayment({ driverId, monthStr, payDate, method }) {
   // 漏掉這塊的話，登記付款的金額會比畫面上的「可領淨額」多付出這部分（2026-12-10修）。
   const carryMap = await computeCarryInMap(monthStr, [driverId]);
   const carryIn = carryMap.get(driverId) || 0;
-  const paying = Math.max(0, Math.round((tripGross + adjNet - advanceTotal + carryIn) * 100) / 100);
+  // 2026-12-15修：原本算「這次要付的任務金額（tripGross）−整月預支」，如果這個月已經
+  // 透過「週期任務清單」分次付過一部分（那次已經扣過一次預支），這裡又會把整月預支
+  // 重新扣一次，變成同一筆預支被扣兩次、少付夥伴錢（車紹綱11月案例：週期任務清單先付
+  // 一段、已扣過1500預支；月底在匯款清單登記剩下的，這裡又扣了一次1500，該付1725卻
+  // 只付了225）。改成算「這個月全部該付的淨額−這個月已經實際付過的總額」，不管前面
+  // 分幾次付、用哪個功能付的，預支／超支都只會扣一次。
+  const ownTripGrossAll = ownTrips.filter(t => t.status === 'completed').reduce((s, t) => s + tripPay(t), 0);
+  const ownPaidSoFar = ownTrips.reduce((s, t) => s + (Number(t.paidAmount) || 0), 0);
+  const deferredInGross = deferredInUnpaid.reduce((s, t) => s + tripPay(t), 0);
+  const paying = Math.max(0, Math.round((ownTripGrossAll + adjNet - advanceTotal + carryIn - ownPaidSoFar + deferredInGross) * 100) / 100);
   if (paying <= 0) return { count: 0, total: 0 }; // 這個月（含掛帳、加減項）沒有要付的，批次情境下當作跳過這個人，不當成錯誤中斷整批
   const group = crypto.randomUUID();
   let writes; // { id, patch }[]
