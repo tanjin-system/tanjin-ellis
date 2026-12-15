@@ -1552,6 +1552,14 @@ function isDriverProfileRequiredComplete(d){
 function clickedInFoldBody(e){
   return e.composedPath().some(el=> el && el.classList && el.classList.contains('fold-body'));
 }
+// 巢狀收合（例如店點資料庫：通路收合裡面又有區域收合）要用這個，不能用clickedInFoldBody()——
+// 那個只要點擊路徑上「任何一層」有fold-body就擋掉，巢狀結構下，點內層自己的標題列也會被
+// 外層的fold-body擋到，永遠展開不了（2026-12-15修）。這裡改成只看「這個收合區塊自己的
+// 直屬fold-body」有沒有被點到，外層收合判斷不受影響。
+function clickedInOwnFoldBody(panel, e){
+  const body = panel.querySelector(':scope > .fold-body');
+  return !!(body && body.contains(e.target));
+}
 function toast(msg, opts){
   opts = opts || {};
   let host = document.getElementById('toastHost');
@@ -3479,7 +3487,7 @@ function renderDpListBody(){
   }).join('') || (dpOnlyMissing ? '<div class="empty">🎉 沒有未排入路線的店點</div>' : '');
   wrap.querySelectorAll('[data-dptoggle]').forEach(h=>{
     h.onclick = (e)=>{
-      if(clickedInFoldBody(e)) return;
+      if(clickedInOwnFoldBody(h, e)) return;
       const id = h.dataset.dptoggle;
       if(dpExpandedChannels.has(id)) dpExpandedChannels.delete(id); else dpExpandedChannels.add(id);
       renderDpListBody();
@@ -3487,7 +3495,7 @@ function renderDpListBody(){
   });
   wrap.querySelectorAll('[data-dpregiontoggle]').forEach(h=>{
     h.onclick = (e)=>{
-      if(clickedInFoldBody(e)) return;
+      if(clickedInOwnFoldBody(h, e)) return;
       const key = h.dataset.dpregiontoggle;
       if(dpChannelRegionExpanded.has(key)) dpChannelRegionExpanded.delete(key); else dpChannelRegionExpanded.add(key);
       renderDpListBody();
